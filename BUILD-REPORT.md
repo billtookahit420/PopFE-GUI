@@ -302,3 +302,164 @@ tree, engine seeded from the existing test-home install:
   (same source + launchers layout as before; not executed
   on Windows, same honesty as the original report)
 NOT published — releases are Duane's word alone.
+
+## Addendum — 2026-12-09: engine fixes patch + jewel-case covers + '&' filenames
+
+Four fixes, all at Duane's word (the SFO save verdict came
+back "saves work so far" the same morning, which unblocked
+this repackage):
+
+### 1. One combined engine patch, applied at setup
+The three separate fix patches could never ship as-is: the
+SFO patch was plain `diff -u` with absolute paths (git apply
+cannot use it), and the KeyError patch overlapped the jewel
+patch on the same `get_icon0_from_game` line. Replaced by a
+single `popfe-engine-fixes.patch` generated as the `git diff`
+of the fully-fixed engine tree (`~/workspace/pop-fe`, upstream
+8004d74 + local fixes; only the real source files pop-fe.py
+and popstation.py — submodule entries excluded). Verified:
+`git apply --check` passes against a second pristine 8004d74
+clone AND against current upstream master (63ae613 — the
+drift since 8004d74 is config/database work that does not
+touch the patched code). A copy is kept at
+`~/workspace/popfe-engine-fixes-combined.patch`.
+- Bundled in the app at `app/engine_patches/popfe-engine-fixes.patch`.
+- `app/popfe_engine.py`: new `_apply_engine_patches()`, called
+  from `ensure_popfe()` right after the clone completes and
+  before the venv/install steps (pop-fe's installer runs
+  pop-fe.py, so the fixes land first). Idempotent: a reverse
+  apply check detects an already-patched tree and skips. Any
+  failure — patch not bundled, tree not a git checkout,
+  upstream drifted past the patch context — logs a WARNING
+  and setup CONTINUES with the stock engine; setup never
+  bricks over the fixes.
+
+### 2. Jewel-case covers first (GUI fetcher)
+`app/covers_fetch.py` `fetch_serial()` now tries the xlenore
+psx-covers jewel-case scan for the serial
+(`covers/default/<SERIAL>.jpg`) BEFORE the Redump/Libretro
+flow, using the module's existing `_get_retry` / `valid_image`
+/ `to_png`. Reason: libretro's boxart for early PSX titles is
+the tall longbox scan (Doom SLUS-00077 is 512x825), and
+pop-fe's aspect gate stretches that shape into the wide XMB
+icon slot. The xlenore set is square jewel-case scans keyed
+by serial. Any miss falls through to the existing flow,
+unchanged.
+
+### 3. '&' -> 'and' in output file names
+`app/popfe_engine.py` `sanitize_filename()` now replaces
+'&' with 'and' as part of sanitising. Standing rule: a PS3
+PKG whose FILENAME contains '&' is flagged corrupt by the
+console's package installer (proven on Duane's Slim); the
+display title inside PARAM.SFO is unaffected and keeps the
+real name. Proof: `sanitize_filename("Batman & Robin")`
+returns "Batman and Robin" — contains "and", no '&'.
+
+### Proof (packaged build, node 2)
+- **Smoke**: packaged AppImage run the real way
+  (`--appimage-extract-and-run`, Xvfb, existing test-home,
+  skip scenario): exit 0, `SMOKE: done.`
+- **Covers**: the PACKAGED app's `covers_fetch.fetch_serial`
+  (extracted AppImage tree, bundled Python) returns
+  500x500 PNGs for SLUS-00077 (394,899 B) and SCUS-94201
+  (295,296 B) — the jewel scans, not the 512x825 longbox.
+- **Engine**: first-run `ensure_popfe` (packaged code,
+  scratch ENGINE_DIR on node 2) cloned upstream master,
+  logged `Applied the bundled pop-fe engine fixes
+  (save-data SFO writer, games-database KeyError guard,
+  jewel-case ICON0 source).`, and finished with all five
+  helpers OK. Markers in the cloned tree:
+  `fetch_jewel_case_cover` in pop-fe.py, the SFO-writer-fix
+  comment in popstation.py. Second `ensure_popfe` run
+  logged `pop-fe engine fixes already applied; skipping.`,
+  returned OK, and pop-fe.py / popstation.py sha256 were
+  byte-identical to after run 1 — a clean no-op.
+  (Node-2 accommodation, same as before: the install runs
+  exported CMAKE_PREFIX_PATH / PKG_CONFIG_PATH pointing at
+  the local libsndfile prefix.)
+
+### Packages (this fix)
+- PopFE-GUI-x86_64.AppImage — 135,804,096 B,
+  sha256 7cff75273ea53183f39356556166932d8a5c23bc7394a5a521a495a76085c1b9
+  (previous persistence build kept alongside as
+  .prev-persistence, on both the VM and node 2)
+- PopFEGUI-Windows.zip — 44,055 B,
+  sha256 e887ef8e67c03e22ec8c00ba8d9ee71a4686ebe5a0b7ce429b6364aa86e7d7ed
+  (same source + launchers layout as before, now including
+  app/engine_patches/; not executed on Windows, same
+  honesty as the original report; the previous zip is kept
+  on the VM as PopFEGUI-Windows.prev-persistence.zip)
+NOT published — releases are Duane's word alone.
+
+## Addendum — 2026-12-09: gio / bundled-libgio environment fix
+
+**Field failure (in the sibling Resigner app, same
+shared netshare module).** Duane, browsing to a share
+on his Kubuntu: "Could not mount
+smb://billtookahit420@192.168.0.102/PS3 ARCHIVE (gio
+said: gio: symbol lookup error: gio: undefined symbol:
+g_unix_mount_entry_get_options)" -- the mount never
+happened. Cause: an AppRun that exports
+`LD_LIBRARY_PATH` with the AppImage's bundled usr/lib
+first makes the HOST `gio` (spawned by netshare with
+the inherited environment) load the bundle's OLDER
+libgio instead of the system one; current host gio
+binaries need `g_unix_mount_entry_get_options`, which
+the older bundled libgio lacks, and the loader kills
+gio instantly.
+
+**Fix (app/netshare.py only; the jewel-cover,
+engine-patch and sanitize changes from today's earlier
+addendum are untouched).** New `_host_env()` helper:
+copies `os.environ` and strips every `LD_LIBRARY_PATH`
+entry that lives inside the AppImage (entries starting
+with `$APPDIR`, and entries containing `/.mount_`),
+dropping the variable entirely when nothing remains.
+It is passed as `env=` to the module's only gio spawn
+site, `_gio_mount`'s Popen. Mount logic and the
+pending-prompt credential handling are unchanged.
+
+**Proof (packaged build, node 2).**
+
+- **Smoke**: packaged AppImage run the real way
+  (`--appimage-extract-and-run`, Xvfb, existing
+  test-home, skip scenario): exit 0, `SMOKE: done.`
+- **Loader proof**: node 2's own gio references the
+  missing symbol (`nm -D /usr/bin/gio`), so the field
+  failure reproduces there. This app's current AppRun
+  does not itself export `LD_LIBRARY_PATH` and its
+  bundle carries no libgio, so the poisoned
+  environment was simulated faithfully: a mount-style
+  dir (`/tmp/.mount_PopFE-proof/usr/lib`) populated
+  with the older glib stack from the Resigner bundle,
+  `APPDIR` set to it, `LD_LIBRARY_PATH` pointing into
+  it. Raw env: `ldd /usr/bin/gio` resolves libgio-2.0
+  into the mount dir and `gio mount -l` dies with the
+  EXACT field error (exit 127). Scrubbed env, produced
+  by the PACKAGED app's own `netshare._host_env()`
+  (driven by the bundled python): the helper drops
+  `LD_LIBRARY_PATH` entirely, `ldd` resolves libgio
+  to the system path, and `gio mount -l` exits 0. The
+  same raw-vs-scrubbed contrast was proven
+  non-simulated on the Resigner package (its AppRun
+  really does export the bundled usr/lib first; see
+  that project's report). The fix hardens this app's
+  shared module identically, so any launch environment
+  carrying an AppImage library path -- a future AppRun
+  change, or the app started from inside another
+  AppImage's shell -- can no longer poison its gio.
+
+### Packages (this fix)
+- PopFE-GUI-x86_64.AppImage — 135,804,096 B,
+  sha256 bc5f43062ff246dce475fb27f2647898f547fc4374d1cb7de46866c9a5231262
+  (previous build — this morning's engine-fixes /
+  jewel-cover build — kept alongside as
+  .prev-jewelcovers, on both the VM and node 2)
+- PopFEGUI-Windows.zip — 45,456 B,
+  sha256 c50059a827a9ad901b8ce58a3531cac4fa80fdaee10053996adb90ff3daca0fd
+  (same source + launchers layout as before, carrying
+  the patched netshare.py; not executed on Windows,
+  same honesty as the original report; the previous
+  zip is kept on the VM as
+  PopFEGUI-Windows.prev-jewelcovers.zip)
+NOT published — releases are Duane's word alone.

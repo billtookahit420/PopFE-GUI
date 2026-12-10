@@ -60,6 +60,8 @@ CANON_TEMPLATE = ("https://thumbnails.libretro.com/"
 REDUMP_DAT_URL = ("https://raw.githubusercontent.com/libretro/"
                   "libretro-database/master/metadat/redump/"
                   "Sony%20-%20PlayStation.dat")
+XLENORE_TEMPLATE = ("https://raw.githubusercontent.com/xlenore/"
+                    "psx-covers/main/covers/default/{serial}.jpg")
 
 _ILLEGAL = dict.fromkeys(map(ord, '\\/:*?"<>|'), None)
 
@@ -322,10 +324,29 @@ def _redump_names(serial):
     return []
 
 
+def _try_jewel(serial):
+    """Jewel-case cover scan from the xlenore psx-covers set,
+    keyed by serial, as PNG bytes -- or None."""
+    data = _get_retry(XLENORE_TEMPLATE.format(serial=serial))
+    if data and valid_image(data):
+        return to_png(data)
+    return None
+
+
 def fetch_serial(serial):
     """Cover PNG bytes for a PSX serial, or None."""
     if not serial or not _SERIAL_DASH.match(serial):
         return None
+    # 2026-12-09: try the xlenore jewel-case scan FIRST. The
+    # libretro boxart for early PSX titles is the tall longbox
+    # scan (Doom SLUS-00077 is 512x825), and pop-fe's aspect gate
+    # stretches anything that shape into the wide XMB icon slot.
+    # The xlenore set holds square jewel-case scans keyed by
+    # serial; any miss here falls through to the libretro flow
+    # below, unchanged.
+    data = _try_jewel(serial)
+    if data:
+        return data
     names = []
     for n in _redump_names(serial):
         names.append(n)

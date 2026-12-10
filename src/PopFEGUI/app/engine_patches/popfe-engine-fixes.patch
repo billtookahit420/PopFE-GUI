@@ -1,0 +1,291 @@
+diff --git a/pop-fe.py b/pop-fe.py
+index 82b148b..a7063a9 100755
+--- a/pop-fe.py
++++ b/pop-fe.py
+@@ -2014,9 +2014,14 @@ def fetch_cached_binary(path):
+     return ret.content
+ 
+ def get_game_from_gamelist(game_id):
+-    if 'url' not in games[game_id]:
++    # Local patch 2026-11-29: the membership test must come first. The
++    # original indexed games[game_id] on the first line, so a disc id
++    # with no games-database entry (e.g. UNLD00024, SLUS90010 -- known
++    # to db.py but not gamedb.py) raised KeyError instead of returning
++    # None as the second line intended.
++    if game_id not in games or 'url' not in games[game_id]:
+         return None
+-    return fetch_cached_file(games[game_id]['url']) if game_id in games else None
++    return fetch_cached_file(games[game_id]['url'])
+ 
+ def get_title_from_game(game_id):
+     return games[game_id]['title'] if game_id in games else "Unknown"
+@@ -2032,10 +2037,13 @@ def get_snd0_from_theme(theme, game_id, subdir):
+     except:
+         return None
+     
++# Local patch 2026-11-29: the theme generators below take the title via
++# get_title_from_game() (which returns "Unknown" for uncatalogued disc
++# ids) instead of indexing games[game_id] directly.
+ def get_image_from_theme(theme, game_id, subdir, image):
+     if theme == 'ASCIIART':
+         if image[:4] == 'PIC0':
+-            return create_ascii_pic0(game_id, games[game_id]['title'])
++            return create_ascii_pic0(game_id, get_title_from_game(game_id))
+         if image[:4] == 'PIC1':
+             game = get_game_from_gamelist(game_id)
+             icon0 = get_icon0_from_game(game_id, game, None, subdir + '/ICON0-theme.jpg')
+@@ -2043,7 +2051,7 @@ def get_image_from_theme(theme, game_id, subdir, image):
+             return create_ascii_pic1(game_id, icon0)
+     if theme == 'DOTPAINTING':
+         if image[:4] == 'PIC0':
+-            return create_dotpainting_pic0(game_id, games[game_id]['title'])
++            return create_dotpainting_pic0(game_id, get_title_from_game(game_id))
+         if image[:4] == 'PIC1':
+             game = get_game_from_gamelist(game_id)
+             icon0 = get_icon0_from_game(game_id, game, None, subdir + '/ICON0-theme.jpg')
+@@ -2053,7 +2061,7 @@ def get_image_from_theme(theme, game_id, subdir, image):
+         if image[:4] == 'PIC0':
+             tmpfile = subdir + '/pic0-tmp.png'
+             temp_files.append(tmpfile)
+-            return create_oilpainting_pic0(game_id, games[game_id]['title'], tmpfile)
++            return create_oilpainting_pic0(game_id, get_title_from_game(game_id), tmpfile)
+         if image[:4] == 'PIC1':
+             game = get_game_from_gamelist(game_id)
+             icon0 = get_icon0_from_game(game_id, game, None, subdir + '/ICON0-theme.jpg')
+@@ -2064,7 +2072,7 @@ def get_image_from_theme(theme, game_id, subdir, image):
+         if image[:4] == 'PIC0':
+             tmpfile = subdir + '/pic0-tmp.png'
+             temp_files.append(tmpfile)
+-            return create_watercolor_pic0(game_id, games[game_id]['title'], tmpfile)
++            return create_watercolor_pic0(game_id, get_title_from_game(game_id), tmpfile)
+         if image[:4] == 'PIC1':
+             game = get_game_from_gamelist(game_id)
+             icon0 = get_icon0_from_game(game_id, game, None, subdir + '/ICON0-theme.jpg')
+@@ -2075,7 +2083,7 @@ def get_image_from_theme(theme, game_id, subdir, image):
+         if image[:4] == 'PIC0':
+             tmpfile = subdir + '/pic0-tmp.png'
+             temp_files.append(tmpfile)
+-            return create_colorsketch_pic0(game_id, games[game_id]['title'], tmpfile)
++            return create_colorsketch_pic0(game_id, get_title_from_game(game_id), tmpfile)
+         if image[:4] == 'PIC1':
+             game = get_game_from_gamelist(game_id)
+             icon0 = get_icon0_from_game(game_id, game, None, subdir + '/ICON0-theme.jpg')
+@@ -2096,6 +2104,29 @@ def get_image_from_theme(theme, game_id, subdir, image):
+     except:
+         return None
+ 
++# Local patch 2026-12-09: jewel-case covers first.
++# The gamedb / PSX DataCenter sources in get_icon0_from_game serve
++# longbox scans for a number of early titles (e.g. Doom SLUS-00077:
++# 512x825, aspect 0.62). The package writers force-fit art outside
++# aspect 0.75-1.4 into the wide XMB icon slot, so those covers come
++# out stretched. The xlenore psx-covers set holds square jewel-case
++# scans keyed by serial; try it first and fall through to the original
++# sources when it has no cover for the serial (coverage is partial,
++# notably for SCUS ids).
++def fetch_jewel_case_cover(game_id):
++    try:
++        s = game_id.replace('-', '').replace('_', '')
++        if len(s) != 9 or not s[:4].isalpha() or not s[4:].isdigit():
++            return None
++        url = 'https://raw.githubusercontent.com/xlenore/psx-covers/main/covers/default/' + s[:4] + '-' + s[4:] + '.jpg'
++        ret = requests.get(url, stream=True)
++        if ret.status_code != 200:
++            return None
++        print('Use jewel-case cover from xlenore psx-covers for %s' % (game_id)) if verbose else None
++        return ret.content
++    except:
++        return None
++
+ def get_icon0_from_game(game_id, game, cue, tmpfile, selected_file=None, psn_frame_size=None, psp_ntsc_u_frame=False):
+     if selected_file:
+         with open(selected_file, 'rb') as f:
+@@ -2108,7 +2139,10 @@ def get_icon0_from_game(game_id, game, cue, tmpfile, selected_file=None, psn_fra
+        except:
+            True
+    
+-       if 'icon0' in games[game_id]:
++       fcb = fetch_jewel_case_cover(game_id)
++       if fcb:
++           True
++       elif game_id in games and 'icon0' in games[game_id]:
+            if not games[game_id]['icon0']:
+                return None
+            try:
+@@ -2205,14 +2239,14 @@ def rescale_pic0(pic0, sc, of):
+     return i
+ 
+ def get_pic0_scaling(game_id):
+-        if 'pic0-scaling' in games[game_id]:
++        if game_id in games and 'pic0-scaling' in games[game_id]:
+             sc = games[game_id]['pic0-scaling']
+         else:
+             sc = 0.9
+         return sc
+     
+ def get_pic0_offset(game_id):
+-        if 'pic0-offset' in games[game_id]:
++        if game_id in games and 'pic0-offset' in games[game_id]:
+             of = games[game_id]['pic0-offset']
+         else:
+             of = (0.1, 0.1)
+@@ -2239,7 +2273,11 @@ def get_pic1_from_game(game_id, game, cue):
+ def get_pic1_from_bc(game_id, game, cue):
+     if game_id[:4] == 'UNKN':
+         return Image.new("RGBA", (80, 80), (255,255,255,0))
+-    
++    # Local patch 2026-11-29: uncatalogued disc ids have no 'url' to
++    # build a cover path from; return the same blank image as above.
++    if game_id not in games or 'url' not in games[game_id]:
++        return Image.new("RGBA", (80, 80), (255,255,255,0))
++
+     path = games[game_id]['url'][:-5].replace('games', 'images/hires')
+     path = path + '/' + path.split('/')[-1] + '-B-ALL.jpg'
+     ret = requests.get(PSX_SITE + path, stream=True)
+@@ -2251,7 +2289,11 @@ def get_pic1_from_bc(game_id, game, cue):
+ def get_icon0_from_disc(game_id, game, cue, filename):
+     if game_id[:4] == 'UNKN':
+         return Image.new("RGBA", (80, 80), (255,255,255,0))
+-    
++    # Local patch 2026-11-29: same uncatalogued-id guard as
++    # get_pic1_from_bc above.
++    if game_id not in games or 'url' not in games[game_id]:
++        return Image.new("RGBA", (80, 80), (255,255,255,0))
++
+     path = games[game_id]['url'][:-5].replace('games', 'images/hires')
+     path = path + '/' + path.split('/')[-1] + '-D-ALL.jpg'
+     ret = requests.get(PSX_SITE + path, stream=True)
+@@ -3259,6 +3301,16 @@ def create_ps3(dest, disc_ids, real_disc_ids, game_title, icon0, pic0, pic1, cue
+ 
+     print('Create PS3 PKG for', game_title) if verbose else None
+ 
++    # Local patch 2026-11-29: the PARAM.SFO TITLE_ID and the save-data
++    # SAVEDATA_DIRECTORY below take the canonical id from the games
++    # database. A disc known to db.py but missing from gamedb.py (e.g.
++    # UNLD00024, SLUS90010) raised KeyError there and aborted the
++    # conversion; for such discs the disc's own id is the correct
++    # value (for catalogued games entry['id'] is the canonical id,
++    # which equals the disc id except for a handful of typo-alias
++    # entries).
++    game_id = games[disc_ids[0]]['id'] if disc_ids[0] in games else disc_ids[0]
++
+     if not no_libcrypt:
+         try:
+             # The libcrypt patcher crashes on some games like 'This Is Football (Europe) (Fr,Nl)'
+@@ -3379,7 +3431,7 @@ def create_ps3(dest, disc_ids, real_disc_ids, game_title, icon0, pic0, pic1, cue
+         'TITLE_ID': {
+             'data_fmt': 516,
+             'data_max_len': 16,
+-            'data': games[disc_ids[0]]['id']},
++            'data': game_id},
+         'VERSION': {
+             'data_fmt': 516,
+             'data_max_len': 8,
+@@ -3548,12 +3600,19 @@ def create_ps3(dest, disc_ids, real_disc_ids, game_title, icon0, pic0, pic1, cue
+             'data': ''},
+         'SAVEDATA_DIRECTORY': {
+             'data_fmt': 516,
+-            'data_max_len': 4,
+-            'data': games[disc_ids[0]]['id']},
++            # Local patch 2026-11-25: was 4, but the value is the full
++            # game id (e.g. 'SLUS00393', 10 bytes with terminator) and
++            # never fit, corrupting the whole save-data SFO. 16 matches
++            # DISC_ID in popstation's SFO template.
++            'data_max_len': 16,
++            'data': game_id},
+         'SAVEDATA_FILE_LIST': {
+             'data_fmt': 4,
+             'data_max_len': 3168,
+-            'data': str(bytes(3168))},
++            # Local patch 2026-11-25: was str(bytes(3168)) -- under
++            # Python 3 that is the 12675-character repr text, not the
++            # intended 3168 zero bytes.
++            'data': bytes(3168)},
+         'SAVEDATA_TITLE': {
+             'data_fmt': 516,
+             'data_max_len': 128,
+@@ -3565,7 +3624,10 @@ def create_ps3(dest, disc_ids, real_disc_ids, game_title, icon0, pic0, pic1, cue
+         'SAVEDATA_PARAMS': {
+             'data_fmt': 4,
+             'data_max_len': 128,
+-            'data': str(b"A\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xda\xdaC4\x1br\xc2\xede\xa1/k'D\xc6\x11(\xcf\xc8\xb7(\xb8tG+*f\x85L\nm\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x8a\xfa,\xa1\xe7+mA\xc5m.\x9a\xba\xbct\xb0")}
++            # Local patch 2026-11-25: was str(b'...') -- under
++            # Python 3 that is the 438-character repr text, not the
++            # intended 128-byte blob (exactly data_max_len).
++            'data': b"A\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xda\xdaC4\x1br\xc2\xede\xa1/k'D\xc6\x11(\xcf\xc8\xb7(\xb8tG+*f\x85L\nm\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x8a\xfa,\xa1\xe7+mA\xc5m.\x9a\xba\xbct\xb0"}
+     }
+     with open(f + '/PARAM.SFO', 'wb') as of:
+         of.write(GenerateSFO(sfo))
+@@ -4471,6 +4533,14 @@ def apply_ppf_fixes(real_disc_ids, cue_files, img_files, md5_sums, subdir, tag=N
+     for i in range(len(real_disc_ids)):
+         ppf = None
+         xdelta = None
++        # Local patch 2026-11-29: a disc id known to the MD5 database
++        # (db.py) but missing from the games database (gamedb.py) --
++        # e.g. UNLD00024 or SLUS90010 -- raised KeyError here and
++        # aborted the whole conversion. ppf_fixes is keyed by the
++        # canonical games id, so an uncatalogued disc can never match
++        # a fix; skip it and convert the disc unpatched.
++        if real_disc_ids[i] not in games:
++            continue
+         disc_id = games[real_disc_ids[i]]['id']
+         if disc_id not in ppf_fixes:
+             continue
+@@ -5044,13 +5114,13 @@ if __name__ == "__main__":
+                 print('Create PSP manual from', manual)
+                 psp_manual = create_manual(manual, disc_ids[0], subdir=subdir)
+         
+-    print('Id:', games[disc_ids[0]]['id'])
++    print('Id:', games[disc_ids[0]]['id'] if disc_ids[0] in games else disc_ids[0])
+     print('Title:', game_title)
+ 
+     subchannels = []
+     magic_word = []
+     for idx in range(len(real_disc_ids)):
+-        if 'psp-use-cdda' in games[real_disc_ids[idx]]:
++        if real_disc_ids[idx] in games and 'psp-use-cdda' in games[real_disc_ids[idx]]:
+             args.psp_use_cdda = True
+         if real_disc_ids[idx] not in libcrypt:
+             magic_word.append(0)
+diff --git a/popstation.py b/popstation.py
+index f3c56cf..f0ee28e 100755
+--- a/popstation.py
++++ b/popstation.py
+@@ -2333,11 +2333,32 @@ def GenerateSFO(sfo):
+             e['data_len'] = 4
+             e['data_max_len'] = 4
+         if e['data_fmt'] == 516 or e['data_fmt'] == 4:
+-            e['data_len'] = len(e['data']) + 1
+-            b = bytes(e['data'], encoding='utf-8')
+-            if len(b) < e['data_max_len']:
+-                b = b + bytes(e['data_max_len'] - len(b))
+-                data = data + b
++            # Local patch 2026-11-25 (SFO writer fix, see
++            # popfe-sfo-fix-2026-11-25.md): encode the value to bytes
++            # first and derive data_len from the BYTE length -- fmt 516
++            # values are NUL-terminated strings, so data_len includes
++            # the terminator; fmt 4 values are raw byte blobs, so
++            # data_len is the exact blob size. The value is ALWAYS
++            # written to the data table, zero-padded to data_max_len.
++            # The old code silently dropped any value that did not fit
++            # while the index still advanced data_offset, which
++            # desynchronised every following entry. A value that cannot
++            # fit is now a hard error instead of a corrupt SFO.
++            if isinstance(e['data'], str):
++                b = bytes(e['data'], encoding='utf-8')
++            else:
++                b = bytes(e['data'])
++            if e['data_fmt'] == 516:
++                e['data_len'] = len(b) + 1
++            else:
++                e['data_len'] = len(b)
++            if e['data_len'] > e['data_max_len']:
++                raise ValueError('SFO entry %s needs %d bytes, '
++                                 'data_max_len is %d'
++                                 % (key, e['data_len'],
++                                    e['data_max_len']))
++            b = b + bytes(e['data_max_len'] - len(b))
++            data = data + b
+      #
+     # generate index table
+     #

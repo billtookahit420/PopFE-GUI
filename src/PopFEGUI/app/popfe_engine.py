@@ -349,10 +349,64 @@ def _repair_lcp(log):
             "will be reported missing below." % e)
 
 
+ENGINE_PATCH_PATH = (Path(__file__).resolve().parent
+                     / "engine_patches" / "popfe-engine-fixes.patch")
+
+
+def _apply_engine_patches(log):
+    """Apply the bundled pop-fe engine fixes to the cloned engine
+    tree. The patch (app/engine_patches/popfe-engine-fixes.patch)
+    carries the local pop-fe fixes this GUI depends on: the
+    save-data SFO writer fix, the games-database KeyError guard,
+    and the jewel-case ICON0 cover source. Idempotent: a tree
+    that already carries the fixes is detected with a reverse
+    apply check and skipped, so repeat setups are no-ops. Any
+    failure (patch not bundled, tree not a git checkout, upstream
+    drifted past the patch's context) is logged in the open and
+    setup CONTINUES with the stock engine -- an unpatched engine
+    still converts; it just lacks the fixes."""
+    if not ENGINE_PATCH_PATH.is_file():
+        log("Engine fixes patch is not bundled (%s); continuing "
+            "with the stock pop-fe engine." % ENGINE_PATCH_PATH)
+        return
+    try:
+        rc = subprocess.run(
+            ["git", "apply", "--reverse", "--check",
+             str(ENGINE_PATCH_PATH)],
+            cwd=str(ENGINE_DIR), capture_output=True).returncode
+        if rc == 0:
+            log("pop-fe engine fixes already applied; skipping.")
+            return
+        rc = subprocess.run(
+            ["git", "apply", "--check", str(ENGINE_PATCH_PATH)],
+            cwd=str(ENGINE_DIR), capture_output=True).returncode
+        if rc != 0:
+            log("WARNING: the bundled pop-fe engine fixes do not "
+                "apply to this engine tree (it may have drifted "
+                "from the version the fixes were made against); "
+                "continuing with the stock engine.")
+            return
+        rc = subprocess.run(
+            ["git", "apply", str(ENGINE_PATCH_PATH)],
+            cwd=str(ENGINE_DIR), capture_output=True).returncode
+        if rc == 0:
+            log("Applied the bundled pop-fe engine fixes "
+                "(save-data SFO writer, games-database KeyError "
+                "guard, jewel-case ICON0 source).")
+        else:
+            log("WARNING: applying the pop-fe engine fixes "
+                "failed (rc=%s); continuing with the stock "
+                "engine." % rc)
+    except Exception as e:  # noqa: BLE001
+        log("WARNING: could not apply the pop-fe engine fixes "
+            "(%s); continuing with the stock engine." % e)
+
+
 def ensure_popfe(log=_noop):
     """Full first-run setup. Returns (ok, helper_report)."""
     if not _clone_popfe(log):
         return False, {}
+    _apply_engine_patches(log)
     if not _create_venv(log):
         return False, {}
     _install_popfe_deps(log)
@@ -886,7 +940,13 @@ _ILLEGAL_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
 
 def sanitize_filename(name):
-    name = _ILLEGAL_CHARS.sub("", name or "")
+    # Standing rule: '&' becomes 'and'. A PS3 PKG whose FILENAME
+    # contains '&' is flagged corrupt by the console's package
+    # installer (proven on real hardware), so no output file name
+    # may carry one. This shapes file names only -- the display
+    # title inside PARAM.SFO keeps the game's real name.
+    name = (name or "").replace("&", "and")
+    name = _ILLEGAL_CHARS.sub("", name)
     return " ".join(name.split()).strip().strip(".") or "Game"
 
 
